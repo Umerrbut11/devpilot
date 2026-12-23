@@ -129,6 +129,20 @@ def cmd_memory(args):
     return 0
 
 
+def key_problems(key: str) -> list[str]:
+    """Common copy-paste mistakes in an API key (never prints the key itself)."""
+    problems = []
+    if any(c.isspace() for c in key):
+        problems.append("it contains a space or line break")
+    if any(c in key for c in "\"'<>"):
+        problems.append("it contains quotes or < >")
+    if "..." in key or "your-key" in key.lower() or "paste" in key.lower():
+        problems.append("it still contains example text ('...' or 'your-key'): paste only the real key")
+    if key.count("AIza") > 1:
+        problems.append("it looks like two keys pasted together")
+    return problems
+
+
 def cmd_doctor(args):
     root = find_root(Path(args.path).resolve())
     try:
@@ -136,16 +150,21 @@ def cmd_doctor(args):
     except ConfigError as err:
         print(f"Problem: {err}")
         return 1
-    print(
-        f"Provider: {s.provider}\nModel: {s.model}\nEndpoint: {s.base_url}\nAPI key: set ({len(s.api_key)} characters)"
-        f"\nProject: {root}"
-    )
+    print(f"Provider: {s.provider}\nModel: {s.model} (backups: {', '.join(s.fallback_models) or 'none'})\nEndpoint: {s.base_url}")
+    print(f"API key: set ({len(s.api_key)} characters, starts with '{s.api_key[:4]}')\nProject: {root}")
+    if problems := key_problems(s.api_key):
+        print("Your API key looks wrong: " + "; ".join(problems) + ".")
+        return 1
+    print("Testing the model (one call, up to 45 s) ...", flush=True)
     try:
-        reply = OpenAICompatibleModel(s).complete([{"role": "user", "content": "Reply with the single word: ready"}], [])
+        model = OpenAICompatibleModel(s, retries=0, timeout_s=45)
+        reply = model.complete([{"role": "user", "content": "Reply with the single word: ready"}], [])
     except LLMError as err:
         print(f"Model test FAILED: {err}")
         return 1
-    print(f"Model test: OK ({reply.text.strip()[:40]!r})")
+    print(f"Model test: OK with {reply.model} ({reply.text.strip()[:40]!r})")
+    if reply.model != s.model:
+        print(f"Note: {s.model} was busy, so {reply.model} answered. DevPilot switches like this by itself.")
     return 0
 
 

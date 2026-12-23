@@ -94,3 +94,95 @@ def test_cli_without_key_explains_setup(monkeypatch, project, capsys, tmp_path):
     monkeypatch.chdir(project)
     assert cli.main(["debug", "x"]) == 3
     assert "GEMINI_API_KEY" in capsys.readouterr().err
+
+
+def test_retries_are_announced_not_silent(monkeypatch):
+    monkeypatch.setattr("devpilot.llm.time.sleep", lambda s: None)
+    said = []
+    replies = [httpx.Response(429), ok({"content": "ok"})]
+    OpenAICompatibleModel(SETTINGS, client(lambda req: replies.pop(0)), notify=said.append).complete([], [])
+    assert len(said) == 1 and "rate limit" in said[0] and "retrying (1/4)" in said[0]
+
+
+def test_timeout_gives_a_clear_message(monkeypatch):
+    def handler(req):
+        raise httpx.ReadTimeout("slow", request=req)
+
+    with pytest.raises(LLMError, match="did not answer in time"):
+        OpenAICompatibleModel(SETTINGS, client(handler), retries=0).complete([], [])
+
+
+@pytest.mark.parametrize(
+    "key,problem",
+    [
+        ("AIza...your-key...", "example text"),
+        ("AIza...your-key...AIzaSyABCDEFGHIJKLMNOPQRSTUVWXYZ0123456", "example text"),
+        ("AIzaSyAAAA AIzaSyBBBB", "space"),
+        ('"AIzaSyABC"', "quotes"),
+        ("AIzaSyAAAAAIzaSyBBBB", "two keys"),
+    ],
+)
+def test_doctor_spots_copy_paste_mistakes_in_the_key(key, problem):
+    assert any(problem in p for p in cli.key_problems(key))
+
+
+def test_doctor_accepts_a_normal_key():
+    assert cli.key_problems("AIzaSyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q") == []
+
+
+def test_doctor_tries_once_and_reports(monkeypatch, project, capsys):
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q")
+    monkeypatch.delenv("DEVPILOT_PROVIDER", raising=False)
+    made = {}
+
+    class Fake:
+        def __init__(self, settings, retries=4, timeout_s=None, **kw):
+            made["retries"], made["timeout"] = retries, timeout_s
+
+        def complete(self, messages, tools):
+            raise LLMError("gemini answered HTTP 429 (free-tier limit reached: wait a minute): quota")
+
+    monkeypatch.setattr(cli, "OpenAICompatibleModel", Fake)
+    assert cli.main(["doctor", "--path", str(project)]) == 1
+    out = capsys.readouterr().out
+    assert made == {"retries": 0, "timeout": 45} and "Model test FAILED" in out and "starts with 'AIza'" in out
+    assert "A1b2" not in out  # never prints the key
+
+
+def test_overloaded_model_switches_to_the_next_one_and_stays(monkeypatch):
+    monkeypatch.setattr("devpilot.llm.time.sleep", lambda s: (_ for _ in ()).throw(AssertionError("no waiting")))
+    settings = Settings(
+        provider="gemini", model="m1", base_url="https://example.test/v1", api_key="k", fallback_models=("m2", "m3")
+    )
+    asked, said = [], []
+
+    def handler(req):
+        model = json.loads(req.content)["model"]
+        asked.append(model)
+        return httpx.Response(503, text="busy") if model in ("m1", "m2") else ok({"content": "hi"})
+
+    llm = OpenAICompatibleModel(settings, client(handler), notify=said.append)
+    r = llm.complete([], [])
+    assert r.model == "m3" and asked == ["m1", "m2", "m3"] and "m1 is overloaded; switching to m2" in said[0]
+    llm.complete([], [])
+    assert asked[-1] == "m3"  # keeps using the model that works
+
+
+def test_all_models_busy_gives_a_clear_error(monkeypatch):
+    monkeypatch.setattr("devpilot.llm.time.sleep", lambda s: None)
+    settings = Settings(provider="gemini", model="m1", base_url="https://example.test/v1", api_key="k", fallback_models=("m2",))
+    with pytest.raises(LLMError, match="all models are busy"):
+        OpenAICompatibleModel(settings, client(lambda r: httpx.Response(503)), retries=1, notify=lambda m: None).complete([], [])
+
+
+def test_gemini_has_free_backup_models_by_default(monkeypatch, tmp_path):
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
+    monkeypatch.setenv("GEMINI_API_KEY", "AQ.test")
+    monkeypatch.delenv("DEVPILOT_PROVIDER", raising=False)
+    monkeypatch.setenv("DEVPILOT_MODEL", "gemini-3.6-flash")
+    monkeypatch.delenv("DEVPILOT_FALLBACK_MODELS", raising=False)
+    from devpilot.config import load_settings
+
+    s = load_settings(tmp_path)
+    assert s.model == "gemini-3.6-flash" and "gemini-3.6-flash" not in s.fallback_models
+    assert s.fallback_models[0] == "gemini-3.5-flash-lite"

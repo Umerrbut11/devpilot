@@ -15,6 +15,8 @@ PROVIDERS: dict[str, dict[str, str]] = {
     "gemini": {
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
         "model": "gemini-3.8-flash",
+        # tried in this order when a model is overloaded (503), over its free quota (429) or not available (404)
+        "fallbacks": "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite",
         "key_env": "GEMINI_API_KEY",
     },
     "groq": {
@@ -43,6 +45,7 @@ class Settings:
     api_key: str
     max_steps: int = 25
     timeout_s: float = 120.0
+    fallback_models: tuple[str, ...] = ()
 
 
 def read_dotenv(path: Path) -> dict[str, str]:
@@ -79,9 +82,12 @@ def load_settings(project_root: Path | None = None) -> Settings:
         max_steps = int(env.get("DEVPILOT_MAX_STEPS", "25"))
     except ValueError as err:
         raise ConfigError("DEVPILOT_MAX_STEPS must be a whole number.") from err
+    model = env.get("DEVPILOT_MODEL", p["model"]).strip()
+    fallbacks = [m.strip() for m in env.get("DEVPILOT_FALLBACK_MODELS", p.get("fallbacks", "")).split(",") if m.strip()]
     return Settings(
         provider=provider,
-        model=env.get("DEVPILOT_MODEL", p["model"]).strip(),
+        model=model,
+        fallback_models=tuple(dict.fromkeys(m for m in fallbacks if m != model)),
         base_url=env.get("DEVPILOT_BASE_URL", p["base_url"]).rstrip("/"),
         api_key=key,
         max_steps=max(1, min(max_steps, 100)),
