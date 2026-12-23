@@ -6,6 +6,10 @@
 **A small, transparent AI coding agent that debugs your code and reviews your changes, from the command line.**
 It runs on the **free Gemini API** by default and switches to Claude, OpenAI or Groq with one setting.
 
+![DevPilot fixing two bugs: the debugger edits, the reviewer approves, tests go from 2 failed to 3 passed](docs/devpilot-demo.gif)
+
+*A real run (Windows, free Gemini tier, 23 Dec 2026) on [`examples/buggy-shop`](examples/buggy-shop): note the automatic switch to a backup model when two were overloaded.*
+
 ```text
 $ devpilot fix "pytest fails in examples/buggy-shop"
 
