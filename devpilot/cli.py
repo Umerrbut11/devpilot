@@ -20,7 +20,7 @@ from .config import ConfigError, load_settings
 from .llm import LLMError, OpenAICompatibleModel, Usage
 from .memory import Memory, RunLog, summarize_run
 from .orchestrator import DEBUGGER, REVIEWER, run_fix, verdict
-from .tools import Workspace
+from .tools import ToolError, Workspace
 
 
 def ask_terminal(question: str) -> bool:
@@ -82,9 +82,19 @@ def cmd_debug(args):
 def cmd_review(args):
     make_agent, ws, log, usage = build(args, "review")
     where = f"compared with {args.base}" if args.base else ("staged changes" if args.staged else "uncommitted changes")
+    try:
+        diff = ws.git_diff(base=args.base, staged=args.staged)
+    except ToolError as err:
+        print(f"Cannot review: {err}")
+        log.event("end", prompt_tokens=0, completion_tokens=0, calls=0, reason=str(err))
+        return 3
+    if diff.strip() == "(no changes)":  # checked here, so an empty review costs no model calls
+        print(f"Nothing to review: there are no {where}. (Use --base main to review a whole branch.)")
+        log.event("end", prompt_tokens=0, completion_tokens=0, calls=0, reason="no changes")
+        return 0
     goal = (
-        f"Review the code changes ({where}). Call git_diff with base='{args.base or ''}' and staged={args.staged}"
-        ". Read surrounding code where needed."
+        f"Review these code changes ({where}). The diff is below, so you do not need to call git_diff again; "
+        f"read surrounding code where needed.\n\n```diff\n{diff}\n```"
     )
     if args.focus:
         goal += f" Pay special attention to: {args.focus}"

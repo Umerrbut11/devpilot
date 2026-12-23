@@ -186,3 +186,24 @@ def test_gemini_has_free_backup_models_by_default(monkeypatch, tmp_path):
     s = load_settings(tmp_path)
     assert s.model == "gemini-3.6-flash" and "gemini-3.6-flash" not in s.fallback_models
     assert s.fallback_models[0] == "gemini-3.5-flash-lite"
+
+
+def test_review_with_no_changes_costs_no_model_calls(fake_cli, project, capsys):
+    fake_cli["model"] = FakeModel()  # would record any call
+    assert cli.main(["review"]) == 0
+    assert "Nothing to review" in capsys.readouterr().out and fake_cli["model"].requests == []
+
+
+def test_review_puts_the_diff_in_the_goal(fake_cli, project):
+    (project / "calc.py").write_text("def add(a, b):\n    return a * b\n", encoding="utf-8")
+    fake_cli["model"] = FakeModel(say("[high] calc.py:2 multiplies. VERDICT: CHANGES_NEEDED"))
+    assert cli.main(["review"]) == 1
+    goal = [m for m in fake_cli["model"].requests[0][0] if m["role"] == "user"][0]["content"]
+    assert "+    return a * b" in goal
+
+
+def test_review_outside_git_explains(fake_cli, tmp_path_factory, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path_factory.mktemp("not_a_repo"))
+    fake_cli["model"] = FakeModel()
+    assert cli.main(["review"]) == 3
+    assert "Cannot review" in capsys.readouterr().out
