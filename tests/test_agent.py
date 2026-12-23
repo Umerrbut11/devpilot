@@ -158,3 +158,42 @@ def test_settings_need_a_key_and_a_known_provider(monkeypatch, tmp_path):
         raise AssertionError("expected ConfigError")
     except ConfigError as err:
         assert "Unknown DEVPILOT_PROVIDER" in str(err)
+
+
+def test_text_booleans_and_numbers_are_converted(kit, project):
+    from devpilot.agent import coerce_args
+    from devpilot.tools import ToolError
+
+    assert coerce_args("git_diff", {"staged": "False"}) == {"staged": False}
+    assert coerce_args("git_diff", {"staged": "true"}) == {"staged": True}
+    assert coerce_args("read_file", {"path": "a", "start_line": "2", "end_line": 5.0}) == {
+        "path": "a",
+        "start_line": 2,
+        "end_line": 5,
+    }
+    for bad in ({"staged": "maybe"},):
+        try:
+            coerce_args("git_diff", bad)
+            raise AssertionError("expected ToolError")
+        except ToolError:
+            pass
+    # real run: staged="False" must look at the unstaged change, not the (empty) staged area
+    (project / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    model = FakeModel(say("", call("git_diff", staged="False")), say("VERDICT: APPROVE"))
+    make(REVIEWER, model, kit).run("x")
+    tool_out = [m["content"] for m in model.requests[-1][0] if m["role"] == "tool"][0]
+    assert "+    return a + b" in tool_out
+
+
+def test_reviewer_is_told_the_test_command_that_worked(kit, project):
+    ws = kit[0]
+    ws.auto_yes = True
+    model = FakeModel(
+        say("", call("edit_file", path="calc.py", old_text="a - b", new_text="a + b")),
+        say("", call("run_command", command="python -m pytest -q")),
+        say("FIX done"),
+        say("VERDICT: APPROVE"),
+    )
+    run_fix(lambda spec: make(spec, model, kit), "test fails")
+    reviewer_goal = [m for m in model.requests[3][0] if m["role"] == "user"][0]["content"]
+    assert "python -m pytest -q (use the same command)" in reviewer_goal

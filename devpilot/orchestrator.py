@@ -59,6 +59,24 @@ class FixReport:
         return verdict(self.rounds[-1][1].text) if self.rounds else "UNKNOWN"
 
 
+TEST_WORDS = (
+    "pytest",
+    "unittest",
+    "npm test",
+    "npm run test",
+    "vitest",
+    "go test",
+    "cargo test",
+    "mvn test",
+    "dotnet test",
+    "node --test",
+)
+
+
+def test_commands(commands: list[str]) -> list[str]:
+    return [c for c in commands if any(w in c for w in TEST_WORDS)]
+
+
 def run_fix(make_agent, problem: str, rounds: int = 2) -> FixReport:
     """make_agent(spec) -> Agent. Debugger and reviewer alternate until the reviewer approves or rounds run out."""
     report = FixReport()
@@ -74,10 +92,16 @@ def run_fix(make_agent, problem: str, rounds: int = 2) -> FixReport:
                 )
             )
             break
+        tests = test_commands(ws.commands_run)
+        how_to_test = (
+            f"The debugger ran the tests with: {tests[-1]} (use the same command)."
+            if tests
+            else "Find out how this project runs its tests before running anything."
+        )
         review_res = make_agent(REVIEWER).run(
             "Review the current uncommitted changes (use git_diff with no base; if the project is not a git "
             f"repository, read these changed files: {', '.join(ws.changed_files)}). They were made to fix this "
-            f"problem:\n{problem}\nCheck that the fix is correct and complete, and that the tests really pass."
+            f"problem:\n{problem}\nCheck that the fix is correct and complete, and that the tests really pass. " + how_to_test
         )
         report.rounds.append((debug_res, review_res))
         if verdict(review_res.text) != "CHANGES_NEEDED" or n == rounds:

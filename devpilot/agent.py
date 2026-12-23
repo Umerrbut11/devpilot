@@ -52,6 +52,26 @@ def compact(messages: list[dict[str, Any]], budget: int = CONTEXT_BUDGET) -> int
     return shortened
 
 
+def coerce_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Models sometimes send "False" or "5" as text. Convert to the type in the tool's schema, because Python treats
+    any non-empty text as True (found in a real run: git_diff(staged="False") looked at the wrong changes)."""
+    props = SCHEMAS[name]["function"]["parameters"]["properties"]
+    out = dict(args)
+    for key, value in args.items():
+        kind = props.get(key, {}).get("type")
+        if kind == "boolean" and isinstance(value, str):
+            low = value.strip().lower()
+            if low not in ("true", "false", "1", "0", "yes", "no", ""):
+                raise ToolError(f"'{key}' must be true or false")
+            out[key] = low in ("true", "1", "yes")
+        elif kind == "integer" and isinstance(value, (str, float)) and not isinstance(value, bool):
+            try:
+                out[key] = int(float(value))
+            except ValueError as err:
+                raise ToolError(f"'{key}' must be a whole number") from err
+    return out
+
+
 class Agent:
     def __init__(
         self,
@@ -74,7 +94,7 @@ class Agent:
             return self.memory.add(args.get("note", ""))
         fn = getattr(self.ws, name)
         try:
-            return str(fn(**args))
+            return str(fn(**coerce_args(name, args)))
         except TypeError as err:
             raise ToolError(f"wrong arguments for {name}: {err}") from err
 
