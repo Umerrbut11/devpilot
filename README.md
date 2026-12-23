@@ -1,5 +1,8 @@
 # DevPilot
 
+[![CI](https://github.com/Umerrbut11/devpilot/actions/workflows/ci.yml/badge.svg)](https://github.com/Umerrbut11/devpilot/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%20%7C%203.13-blue) ![License](https://img.shields.io/badge/license-MIT-green)
+
 **A small, transparent AI coding agent that debugs your code and reviews your changes, from the command line.**
 It runs on the **free Gemini API** by default and switches to Claude, OpenAI or Groq with one setting.
 
@@ -74,7 +77,7 @@ All providers are called through the OpenAI-compatible `/chat/completions` API (
 
 ## Install (Windows, macOS, Linux)
 ```bash
-git clone https://github.com/<you>/devpilot.git
+git clone https://github.com/Umerrbut11/devpilot.git
 cd devpilot
 python -m pip install -e .
 ```
@@ -97,7 +100,7 @@ On your own project: `devpilot debug "python -m pytest tests/test_api.py fails"`
 ## Development
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest -q     # 55 tests, no API key or network needed: a scripted fake model plays the LLM
+python -m pytest -q     # 88 tests, no API key or network needed: a scripted fake model plays the LLM
 ruff check . && ruff format --check .
 ```
 The tests cover the guardrails (path escapes, symlinks, secret files, blocked commands, permission prompts, backups), the agent loop, tool-error recovery, the step limit, context compaction, memory, run logs, the HTTP client (retries and errors on a mock server), the debugger→reviewer loop and the CLI end to end.
