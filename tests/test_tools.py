@@ -32,7 +32,10 @@ def test_git_folder_is_not_readable(ws):
 def test_symlink_escape_is_refused(ws, project, tmp_path_factory):
     outside = tmp_path_factory.mktemp("outside") / "x.txt"
     outside.write_text("outside", encoding="utf-8")
-    (project / "link.txt").symlink_to(outside)
+    try:
+        (project / "link.txt").symlink_to(outside)
+    except OSError:  # Windows: creating symlinks needs admin rights or Developer Mode
+        pytest.skip("this system does not allow creating symlinks")
     with pytest.raises(ToolError, match="outside"):
         ws.read_file("link.txt")
 
@@ -118,6 +121,9 @@ def test_clip_keeps_head_and_tail():
         "git log --ext-diff",
         "python -m pytest /etc",
         "python -m pytest ../other_project",
+        "python -m pytest C:/Windows",
+        "python -m pytest ~/other",
+        "python -m pytest sub/../../x",
     ],
 )
 def test_safe_commands_with_risky_options_ask_first(ws, cmd):
@@ -126,7 +132,29 @@ def test_safe_commands_with_risky_options_ask_first(ws, cmd):
     assert len(ws.asked) == 1
 
 
-@pytest.mark.parametrize("cmd", ["python -m pytest -q -x test_calc.py", "python -m pytest -k add --tb=short", "git diff --stat"])
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "python -m pytest -q -x test_calc.py",
+        "python -m pytest -q test_calc.py::test_add",
+        "python -m pytest -q sub",
+        "python -m pytest -k add --tb=short",
+        "git diff --stat",
+    ],
+)
 def test_normal_test_options_still_run_directly(ws, cmd):
     ws.run_command(cmd)
     assert ws.asked == []
+
+
+@pytest.mark.parametrize(
+    "arg", ["/etc", r"\\server\share", r"..\other", "C:/Windows", r"D:\data", "~/x", "sub/../../x", r"sub\..\..\x"]
+)
+def test_paths_outside_the_project_are_never_safe_arguments(ws, arg):
+    # checked directly, because on Windows "/etc" is not "absolute" and backslashes are separators
+    assert ws._safe_arg(arg) is False
+
+
+@pytest.mark.parametrize("arg", ["tests", "test_calc.py", "test_calc.py::test_add", r"sub\notes.txt", "HEAD~1", "main"])
+def test_paths_inside_the_project_are_safe_arguments(ws, arg):
+    assert ws._safe_arg(arg) is True

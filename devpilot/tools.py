@@ -275,9 +275,16 @@ class Workspace:
     def _safe_arg(self, arg: str) -> bool:
         if arg.startswith("-"):
             return arg.split("=", 1)[0] in SAFE_FLAGS
-        if Path(arg).is_absolute() or ".." in Path(arg).parts or ":" in arg[1:3]:
+        # a test file, folder, node id (file.py::test) or git ref must stay inside the project. Windows does not call
+        # "/etc" absolute (no drive letter), so also refuse a leading slash or backslash and any drive letter.
+        target = arg.split("::", 1)[0].replace("\\", "/")  # treat Windows backslashes the same on every system
+        if target[:1] == "/" or ":" in target or target[:1] == "~":
             return False
-        return True  # a test file, folder, node id or git ref inside the project
+        try:
+            resolved = (self.root / target).resolve()
+        except (OSError, ValueError):
+            return False
+        return resolved == self.root or self.root in resolved.parents
 
     def edit_file(self, path: str, old_text: str, new_text: str) -> str:
         """Replace one exact piece of text (must occur once). Empty old_text on a missing file creates it."""
